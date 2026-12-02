@@ -16,6 +16,9 @@ internal static class EmbeddedScripts
     // Replaces a failed X status card with plain text from the host. No page fetch.
     public static string XLinkPreview { get; } = Read("MessengerDesktop.Scripts.XLinkPreview.js");
 
+    // Facebook's in-page photo viewer. Reports only whether it is open and where its close control sits.
+    public static string PhotoViewer { get; } = Read("MessengerDesktop.Scripts.PhotoViewer.js");
+
     // Facebook's reel viewer links back to the feed rather than the chat.
     // Only intercept that specific close link when the host has a chat to restore.
     public static string ReelClose { get; } = Read("MessengerDesktop.Scripts.ReelClose.js");
