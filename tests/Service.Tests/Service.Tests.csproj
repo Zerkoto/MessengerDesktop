@@ -16,6 +16,7 @@
     <Compile Include="..\..\PhotoClose.cs" Link="PhotoClose.cs" />
     <Compile Include="..\..\PhotoLeave.cs" Link="PhotoLeave.cs" />
     <Compile Include="..\..\PhotoTiming.cs" Link="PhotoTiming.cs" />
+    <Compile Include="..\..\PhotoCoverPolicy.cs" Link="PhotoCoverPolicy.cs" />
     <Compile Include="..\..\BareAltMenu.cs" Link="BareAltMenu.cs" />
     <Compile Include="..\..\XOverlayScript.cs" Link="XOverlayScript.cs" />
   </ItemGroup>
