@@ -5,7 +5,7 @@
     let closeEl = null;
     let open = false;
     let sideShown = 'none';
-    let scheduled = 0;
+    let watch = 0;
 
     const post = (nextOpen, side, rect) => {
         open = nextOpen;
@@ -70,7 +70,6 @@
     };
 
     const scan = () => {
-        scheduled = 0;
         if (window.innerWidth < 1 || window.innerHeight < 1) return;
         let viewer = null;
         for (const dialog of document.querySelectorAll('[role="dialog"]')) {
@@ -103,40 +102,32 @@
         post(true, sideShown, { x: rect.x, y: rect.y, w: rect.w, h: rect.h });
     };
 
-    const schedule = () => {
-        if (scheduled) return;
-        scheduled = requestAnimationFrame(scan);
+    const watchWhileOpen = () => {
+        const token = ++watch;
+        const again = () => {
+            if (token !== watch || !open) return;
+            scan();
+            if (token !== watch || !open) return;
+            setTimeout(again, 500);
+        };
+        setTimeout(again, 500);
     };
 
-    const closeViewer = () => {
-        if (closeEl && closeEl.isConnected) {
-            closeEl.click();
-            return;
-        }
-        const target = document.activeElement instanceof Element ? document.activeElement : document;
-        const escape = { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true };
-        target.dispatchEvent(new KeyboardEvent('keydown', escape));
-        document.dispatchEvent(new KeyboardEvent('keydown', escape));
+    const look = () => {
+        const was = open;
+        scan();
+        if (open && !was) watchWhileOpen();
     };
 
-    chrome.webview.addEventListener('message', (event) => {
-        if (event.data === 'messenger-photo-close') closeViewer();
-    });
-
-    window.addEventListener('keydown', (event) => {
-        if (!open || !event.isTrusted || event.repeat || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        if (!(event.altKey && event.key === 'ArrowLeft')) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        closeViewer();
+    window.addEventListener('click', (event) => {
+        if (!event.isTrusted) return;
+        look();
+        setTimeout(look, 150);
+        setTimeout(look, 500);
+        setTimeout(look, 1200);
     }, true);
 
-    new MutationObserver(schedule).observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['class', 'style', 'role', 'hidden', 'aria-hidden']
+    chrome.webview.addEventListener('message', (event) => {
+        if (event.data === 'messenger-photo-close' && closeEl && closeEl.isConnected) closeEl.click();
     });
-    setInterval(schedule, 500);
-    schedule();
 })();

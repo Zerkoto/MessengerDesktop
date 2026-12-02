@@ -12,7 +12,9 @@
     <Compile Include="..\..\XLinkCapture.cs" Link="XLinkCapture.cs" />
     <Compile Include="..\..\XPreview.cs" Link="XPreview.cs" />
     <Compile Include="..\..\OverlayBackPill.cs" Link="OverlayBackPill.cs" />
+    <Compile Include="..\..\ReelReturnTracker.cs" Link="ReelReturnTracker.cs" />
     <Compile Include="..\..\PhotoClose.cs" Link="PhotoClose.cs" />
+    <Compile Include="..\..\PhotoLeave.cs" Link="PhotoLeave.cs" />
     <Compile Include="..\..\BareAltMenu.cs" Link="BareAltMenu.cs" />
     <Compile Include="..\..\XOverlayScript.cs" Link="XOverlayScript.cs" />
   </ItemGroup>

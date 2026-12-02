@@ -85,9 +85,16 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private bool reelIsOpen;
     private bool statusIsOpen;
     private bool photoViewerOpen;
+    private bool photoAway;
     private bool photoLayoutHooked;
+    private bool photoPreviousArmed;
+    private bool photoReturnBusy;
     private string photoCloseSide = "none";
+    private string? lastPhotoTrace;
     private PhotoCloseRect photoCloseRect;
+    private Uri? savedChatUrl;
+    private Uri? photoObserved;
+    private Uri? photoHistoryPrevious;
     private bool shuttingDown;
     private bool parked;
     private bool exitRequested;
@@ -548,7 +555,104 @@ internal sealed class MessengerWindow : Form, IMessageFilter
 
         UpdateReelCloseState();
         if (OverlayBusy) SetOverlayArmed(true);
+        if (!photoPreviousArmed)
+            photoHistoryPrevious = photoObserved;
+        photoPreviousArmed = false;
+        // A new document cannot still be showing the previous page's in-page viewer.
+        // The same chat path can change its query without that viewer closing.
+        bool sameDocument = photoObserved is not null && current is not null &&
+            string.Equals(photoObserved.AbsolutePath, current.AbsolutePath, StringComparison.OrdinalIgnoreCase);
+        if (!sameDocument)
+        {
+            photoViewerOpen = false;
+            photoCloseSide = "none";
+            photoCloseRect = default;
+        }
+        NotePhotoTransition(photoObserved, current, commit: true);
+        photoObserved = current;
         PostPreviewState();
+    }
+
+    private Uri? BrowserUri() =>
+        browser.CoreWebView2 is null ? null :
+        Uri.TryCreate(browser.CoreWebView2.Source, UriKind.Absolute, out Uri? current) ? current : null;
+
+    private void RememberPhotoNavigation(Uri target)
+    {
+        Uri? from = BrowserUri();
+        photoHistoryPrevious = from;
+        photoPreviousArmed = true;
+        if (ReelReturnTracker.IsChat(from))
+            savedChatUrl = from;
+    }
+
+    private void NotePhotoTransition(Uri? from, Uri? to, bool commit)
+    {
+        if (ReelReturnTracker.IsChat(to))
+            savedChatUrl = to;
+        else if (ReelReturnTracker.IsChat(from))
+            savedChatUrl = from;
+        if (!commit || to is null) return;
+        PhotoLeaveDecision decision = PhotoLeave.Decide(from, to);
+        if (decision.Trace is not null && !string.Equals(decision.Trace, lastPhotoTrace, StringComparison.Ordinal))
+        {
+            lastPhotoTrace = decision.Trace;
+            Trace.WriteLine(decision.Trace);
+        }
+        if (ReelReturnTracker.IsChat(to) || PhotoLeave.IsSignIn(to) || IsReelTarget(to))
+        {
+            photoAway = false;
+            if (ReelReturnTracker.IsChat(to))
+                lastPhotoTrace = null;
+        }
+        else if (decision.Kind == PhotoLeaveKind.LeftChat && savedChatUrl is not null)
+        {
+            photoAway = true;
+            EnsurePhotoPill();
+        }
+        PlacePhotoPill();
+    }
+
+    private async void ReturnToSavedChat()
+    {
+        if (photoReturnBusy || savedChatUrl is null || browser.CoreWebView2 is null) return;
+        photoReturnBusy = true;
+        try
+        {
+            bool canGoBack = false;
+            try { canGoBack = browser.CoreWebView2.CanGoBack; }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                canGoBack = false;
+            }
+            Uri? previous = photoHistoryPrevious;
+            if (canGoBack)
+            {
+                try
+                {
+                    string json = await browser.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.getNavigationHistory", "{}");
+                    Uri? parsed = PhotoLeave.PreviousEntry(json);
+                    if (parsed is not null) previous = parsed;
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    // History can be unreadable. Navigating to the saved chat still returns.
+                }
+            }
+            if (shuttingDown || browser.CoreWebView2 is null || savedChatUrl is null) return;
+            bool goBack = PhotoLeave.PreferGoBack(canGoBack, previous, savedChatUrl);
+            Trace.WriteLine(PhotoLeave.ReturnLine(goBack));
+            if (goBack) browser.CoreWebView2.GoBack();
+            else browser.CoreWebView2.Navigate(savedChatUrl.AbsoluteUri);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // The chat page can already be gone during shutdown.
+        }
+        finally
+        {
+            photoReturnBusy = false;
+        }
     }
 
     private static bool IsReelTarget(Uri? uri) => ReelReturnTracker.IsReel(uri) || ReelReturnTracker.IsShare(uri);
@@ -599,7 +703,10 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         {
             e.Cancel = true;
             _ = ShowReelAsync(target);
+            return;
         }
+        if (!e.Cancel)
+            RememberPhotoNavigation(target);
     }
 
     private void OnChatNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -1059,6 +1166,11 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         photoPill = new XBackPill();
         photoPill.BackClicked += (_, _) =>
         {
+            if (photoAway && savedChatUrl is not null)
+            {
+                ReturnToSavedChat();
+                return;
+            }
             if (PhotoClose.FromBack(photoViewerOpen).CloseOverlay)
                 RequestPhotoViewerClose();
         };
@@ -1075,7 +1187,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private void PlacePhotoPill()
     {
         if (photoPill is null || photoPill.IsDisposed) return;
-        bool show = photoViewerOpen
+        bool show = (photoViewerOpen || photoAway)
             && !OverlayBusy
             && Visible
             && WindowState != FormWindowState.Minimized
@@ -1099,7 +1211,8 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         int width = photoPill.BodyWidth(dpi);
         int margin = OverlayBackPill.MarginPixels(dpi);
         int gap = PhotoPillLayout.GapPixels(dpi);
-        PhotoPillBox box = PhotoPillLayout.Place(view.Width, view.Height, width, height, margin, gap, photoCloseRect);
+        PhotoCloseRect rect = PhotoLeave.PlacementRect(photoAway, photoCloseSide, photoCloseRect);
+        PhotoPillBox box = PhotoPillLayout.Place(view.Width, view.Height, width, height, margin, gap, rect);
         if (box.Width <= 0 || box.Height <= 0)
         {
             if (photoPill.Visible) photoPill.Hide();
@@ -1210,6 +1323,11 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             CloseStatus(statusOverlay);
             return true;
         }
+        if (!reelIsOpen && PhotoLeave.FromMouse(photoAway, m.Msg, m.WParam))
+        {
+            ReturnToSavedChat();
+            return true;
+        }
         if (!reelIsOpen && PhotoClose.FromMouse(photoViewerOpen, m.Msg, m.WParam).CloseOverlay)
         {
             RequestPhotoViewerClose();
@@ -1243,6 +1361,11 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         if (keyData == Keys.Escape && reelIsOpen && overlay is not null)
         {
             CloseReel(overlay);
+            return true;
+        }
+        if (!reelIsOpen && PhotoLeave.FromAltLeft(photoAway, (int)code, alt, control, shift))
+        {
+            ReturnToSavedChat();
             return true;
         }
         if (!reelIsOpen && PhotoClose.FromAltLeft(photoViewerOpen, (int)code, alt, control, shift).CloseOverlay)

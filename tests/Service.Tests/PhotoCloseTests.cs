@@ -33,6 +33,40 @@ public class PhotoCloseTests
         Assert.False(decision.NavigateChat);
     }
 
+    [Theory]
+    [InlineData(true, 0x12, true, false, false)]
+    [InlineData(false, 0x12, true, false, false)]
+    [InlineData(true, 0x10, false, false, true)]
+    [InlineData(false, 0x10, false, false, true)]
+    [InlineData(true, 0x12, true, false, true)]
+    [InlineData(false, 0x12, true, false, true)]
+    [InlineData(true, 0x10, true, false, true)]
+    [InlineData(false, 0x10, true, false, true)]
+    [InlineData(true, 0x25, true, false, true)]
+    [InlineData(false, 0x25, true, false, false)]
+    [InlineData(true, 0x25, true, true, false)]
+    public void Alt_shift_and_bare_alt_never_close_the_viewer(bool open, int key, bool alt, bool control, bool shift)
+    {
+        PhotoCloseDecision keys = PhotoClose.FromAltLeft(open, key, alt, control, shift);
+        Assert.False(keys.CloseOverlay);
+        Assert.False(keys.NavigateChat);
+
+        PhotoCloseDecision mouse = PhotoClose.FromMouse(open, message: 0x0104, wParam: key);
+        Assert.False(mouse.CloseOverlay);
+        Assert.False(mouse.NavigateChat);
+    }
+
+    [Fact]
+    public void Only_alt_left_with_the_viewer_open_is_intercepted()
+    {
+        PhotoCloseDecision open = PhotoClose.FromAltLeft(viewerOpen: true, virtualKey: 0x25, alt: true, control: false, shift: false);
+        Assert.True(open.CloseOverlay);
+        Assert.False(open.NavigateChat);
+
+        Assert.False(PhotoClose.FromAltLeft(viewerOpen: false, virtualKey: 0x25, alt: true, control: false, shift: false).CloseOverlay);
+        Assert.False(PhotoClose.FromMouse(viewerOpen: true, message: 0x0104, wParam: 0x12).CloseOverlay);
+    }
+
     [Fact]
     public void Mouse_back_closes_an_open_viewer_and_is_ignored_when_it_is_closed()
     {
