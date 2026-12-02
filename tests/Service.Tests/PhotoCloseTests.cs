@@ -4,90 +4,151 @@ namespace MessengerDesktop.Tests;
 
 public class PhotoCloseTests
 {
-    private static readonly Uri Chat = new("https://www.facebook.com/messages/t/42?mid=7");
-    private static readonly Uri Photo = new("https://www.facebook.com/photo/?fbid=99");
-
     [Fact]
-    public void The_pill_is_shown_only_while_a_photo_is_open()
+    public void The_pill_is_shown_only_while_the_viewer_is_open()
     {
-        Assert.False(PhotoClose.PillVisible(photoOpen: false));
+        Assert.False(PhotoClose.PillVisible(viewerOpen: false));
+        Assert.True(PhotoClose.PillVisible(viewerOpen: true));
 
-        PhotoOpenDecision open = PhotoOpen.Decide(Chat, Photo, overlayBusy: false);
-        Assert.True(open.Intercept);
-        Assert.True(PhotoClose.PillVisible(photoOpen: true));
-
-        PhotoCloseDecision back = PhotoClose.FromBack(photoOpen: true);
+        PhotoCloseDecision back = PhotoClose.FromBack(viewerOpen: true);
         Assert.True(back.CloseOverlay);
         Assert.True(back.HidePill);
         Assert.False(back.NavigateChat);
-        Assert.Equal(Chat.AbsoluteUri, open.ReturnChat!.AbsoluteUri);
-        Assert.False(PhotoClose.PillVisible(photoOpen: false));
+        Assert.False(PhotoClose.FromBack(viewerOpen: false).CloseOverlay);
     }
 
     [Theory]
-    [InlineData(0x1B, false, false, false, true)]
-    [InlineData(0x25, true, false, false, true)]
-    [InlineData(0x25, true, false, true, false)]
-    [InlineData(0x25, false, false, false, false)]
-    [InlineData(0x1B, false, true, false, false)]
-    [InlineData(0x1B, true, false, false, false)]
-    public void Back_keys_close_an_open_photo_and_do_nothing_in_the_chat(int key, bool alt, bool control, bool shift, bool closes)
+    [InlineData(true, 0x25, true, false, false, true)]
+    [InlineData(true, 0x1B, false, false, false, false)]
+    [InlineData(true, 0x25, true, false, true, false)]
+    [InlineData(true, 0x25, false, false, false, false)]
+    [InlineData(false, 0x25, true, false, false, false)]
+    [InlineData(false, 0x1B, false, false, false, false)]
+    public void Alt_left_closes_the_open_viewer_and_escape_stays_native(bool open, int key, bool alt, bool control, bool shift, bool closes)
     {
-        PhotoCloseDecision open = PhotoClose.FromKey(photoOpen: true, key, alt, control, shift);
-        PhotoCloseDecision chat = PhotoClose.FromKey(photoOpen: false, key, alt, control, shift);
+        PhotoCloseDecision decision = PhotoClose.FromAltLeft(open, key, alt, control, shift);
 
-        Assert.Equal(closes, open.CloseOverlay);
-        Assert.Equal(closes, open.HidePill);
-        Assert.False(open.NavigateChat);
-        Assert.False(chat.CloseOverlay);
-        Assert.False(chat.HidePill);
-        Assert.False(chat.NavigateChat);
+        Assert.Equal(closes, decision.CloseOverlay);
+        Assert.Equal(closes, decision.HidePill);
+        Assert.False(decision.NavigateChat);
     }
 
     [Fact]
-    public void Mouse_back_closes_an_open_photo_and_leaves_the_chat_alone()
+    public void Mouse_back_closes_an_open_viewer_and_is_ignored_when_it_is_closed()
     {
         nint back = (nint)(1 << 16);
         nint forward = (nint)(2 << 16);
 
-        PhotoCloseDecision open = PhotoClose.FromMouse(photoOpen: true, message: 0x020B, wParam: back);
+        PhotoCloseDecision open = PhotoClose.FromMouse(viewerOpen: true, message: 0x020B, wParam: back);
         Assert.True(open.CloseOverlay);
         Assert.True(open.HidePill);
         Assert.False(open.NavigateChat);
 
-        Assert.False(PhotoClose.FromMouse(photoOpen: false, message: 0x020B, wParam: back).CloseOverlay);
-        Assert.False(PhotoClose.FromMouse(photoOpen: true, message: 0x020B, wParam: forward).CloseOverlay);
-        Assert.False(PhotoClose.FromMouse(photoOpen: true, message: 0x0201, wParam: back).CloseOverlay);
+        Assert.False(PhotoClose.FromMouse(viewerOpen: false, message: 0x020B, wParam: back).CloseOverlay);
+        Assert.False(PhotoClose.FromMouse(viewerOpen: true, message: 0x020B, wParam: forward).CloseOverlay);
+    }
+
+    [Theory]
+    [InlineData(1280, 16, 40, "left")]
+    [InlineData(1280, 1100, 48, "right")]
+    [InlineData(400, 180, 40, "right")]
+    public void Close_control_side_follows_its_center(int viewWidth, double x, double width, string side)
+    {
+        var close = new PhotoCloseRect(x, 12, width, 40);
+
+        Assert.Equal(side, PhotoPillLayout.Side(viewWidth, close));
     }
 
     [Fact]
-    public void A_normal_window_keeps_the_full_pill_in_the_top_left()
+    public void A_missing_close_control_is_none_and_the_pill_stays_top_left()
     {
-        int clearance = PhotoPillLayout.CloseClearancePixels(96);
-        (int x, int y, int width, int height) = PhotoPillLayout.Place(1280, 800, 220, 36, margin: 12, deviceDpi: 96);
+        var missing = new PhotoCloseRect(0, 0, 0, 0);
 
-        Assert.Equal(12, x);
-        Assert.Equal(12, y);
-        Assert.Equal(220, width);
-        Assert.Equal(36, height);
-        Assert.True(x + width <= 1280 - clearance);
+        Assert.Equal("none", PhotoPillLayout.Side(1280, missing));
+        PhotoPillBox pill = PhotoPillLayout.Place(1280, 800, 220, 36, margin: 12, gap: 12, missing);
+
+        Assert.Equal(12, pill.X);
+        Assert.Equal(12, pill.Y);
+        Assert.Equal(220, pill.Width);
+        Assert.Equal(36, pill.Height);
     }
 
     [Fact]
-    public void A_wide_pill_stops_before_the_top_right_close_control()
+    public void A_right_close_control_keeps_the_pill_at_the_far_top_left()
     {
-        int dpi = 192;
-        int margin = OverlayBackPill.MarginPixels(dpi);
-        int height = OverlayBackPill.HeightPixels(dpi);
-        int clearance = PhotoPillLayout.CloseClearancePixels(dpi);
+        var close = new PhotoCloseRect(1200, 8, 40, 40);
 
-        (int x, int y, int width, int placedHeight) = PhotoPillLayout.Place(520, 400, 500, height, margin, dpi);
+        PhotoPillBox pill = PhotoPillLayout.Place(1280, 800, 220, 36, margin: 12, gap: 12, close);
 
-        Assert.Equal(margin, x);
-        Assert.Equal(margin, y);
-        Assert.Equal(height, placedHeight);
-        Assert.True(width < 500);
-        Assert.True(width > 0);
-        Assert.True(x + width <= 520 - clearance);
+        Assert.Equal("right", PhotoPillLayout.Side(1280, close));
+        Assert.Equal(12, pill.X);
+        Assert.Equal(12, pill.Y);
+        Assert.Equal(220, pill.Width);
+        Assert.False(PhotoPillLayout.Overlaps(pill.X, pill.Y, pill.Width, pill.Height, close, gap: 12));
+    }
+
+    [Fact]
+    public void A_left_close_control_places_the_pill_on_its_right_with_a_gap()
+    {
+        var close = new PhotoCloseRect(16, 12, 40, 40);
+
+        PhotoPillBox pill = PhotoPillLayout.Place(1280, 800, 220, 36, margin: 12, gap: 12, close);
+
+        Assert.Equal("left", PhotoPillLayout.Side(1280, close));
+        Assert.Equal(68, pill.X);
+        Assert.Equal(12, pill.Y);
+        Assert.Equal(220, pill.Width);
+        Assert.False(PhotoPillLayout.Overlaps(pill.X, pill.Y, pill.Width, pill.Height, close, gap: 12));
+    }
+
+    [Fact]
+    public void A_left_close_control_keeps_the_gap_when_the_pill_runs_past_the_window()
+    {
+        var close = new PhotoCloseRect(8, 8, 40, 32);
+
+        PhotoPillBox pill = PhotoPillLayout.Place(200, 400, 200, 36, margin: 12, gap: 12, close);
+
+        Assert.Equal(60, pill.X);
+        Assert.Equal(8, pill.Y);
+        Assert.Equal(200, pill.Width);
+        Assert.False(PhotoPillLayout.Overlaps(pill.X, pill.Y, pill.Width, pill.Height, close, gap: 12));
+    }
+
+    [Fact]
+    public void A_right_close_control_that_the_pill_would_cover_shortens_the_pill()
+    {
+        var close = new PhotoCloseRect(180, 10, 36, 36);
+
+        PhotoPillBox pill = PhotoPillLayout.Place(300, 400, 200, 36, margin: 12, gap: 12, close);
+
+        Assert.Equal("right", PhotoPillLayout.Side(300, close));
+        Assert.Equal(12, pill.X);
+        Assert.Equal(12, pill.Y);
+        Assert.Equal(156, pill.Width);
+        Assert.False(PhotoPillLayout.Overlaps(pill.X, pill.Y, pill.Width, pill.Height, close, gap: 12));
+    }
+
+    [Fact]
+    public void Trace_lines_carry_the_side_and_nothing_else()
+    {
+        Assert.Equal("photo-viewer open side=left", PhotoViewerTrace.Line(true, "left"));
+        Assert.Equal("photo-viewer close side=right", PhotoViewerTrace.Line(false, "right"));
+        Assert.Equal("photo-viewer open side=none", PhotoViewerTrace.Line(true, "https://cdn.example/photo.jpg"));
+        Assert.Equal(12, PhotoPillLayout.GapPixels(96));
+    }
+
+    [Fact]
+    public void Viewer_message_keeps_side_and_rect_and_drops_page_text()
+    {
+        const string json = """
+            {"type":"messenger-photo-viewer","open":true,"closeSide":"left","closeRect":{"x":16,"y":12,"w":40,"h":40},"src":"https://cdn.example/secret.jpg","name":"Ada"}
+            """;
+
+        Assert.True(PhotoViewerMessage.TryRead(json, out PhotoViewerReport report));
+        Assert.True(report.Open);
+        Assert.Equal("left", report.CloseSide);
+        Assert.Equal(16, report.Rect.X);
+        Assert.Equal(40, report.Rect.Width);
+        Assert.False(PhotoViewerMessage.TryRead("messenger-reel-ready", out _));
     }
 }

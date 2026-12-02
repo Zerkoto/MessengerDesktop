@@ -26,6 +26,9 @@
     <EmbeddedResource Include="Scripts/XLinkPreview.js">
       <LogicalName>MessengerDesktop.Scripts.XLinkPreview.js</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Scripts/PhotoViewer.js">
+      <LogicalName>MessengerDesktop.Scripts.PhotoViewer.js</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Scripts/ReelClose.js">
       <LogicalName>MessengerDesktop.Scripts.ReelClose.js</LogicalName>
     </EmbeddedResource>
