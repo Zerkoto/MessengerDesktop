@@ -1069,7 +1069,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         var current = new OverlayHost(ServiceCatalog.Facebook, "Opening photo", backPill: true);
         current.Container.Visible = false;
         photoOverlay = current;
-        current.BackRequested += (_, _) => ClosePhoto(current);
+        current.BackRequested += (_, _) => DismissPhoto();
         Controls.Add(current.Container);
         _ = current.View.Handle;
         photoInitialization = InitializePhotoAsync(current);
@@ -1163,6 +1163,18 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         }
     }
 
+    private void DismissPhoto()
+    {
+        if (!PhotoClose.FromBack(photoIsOpen).CloseOverlay) return;
+        if (photoOverlay is not null) ClosePhoto(photoOverlay);
+        else
+        {
+            photoIsOpen = false;
+            photoGeneration++;
+            if (!OverlayBusy) SetOverlayArmed(false);
+        }
+    }
+
     private void ClosePhoto(OverlayHost current)
     {
         if (!photoIsOpen || photoOverlay != current) return;
@@ -1174,6 +1186,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         if (!current.Ready) return;
         try
         {
+            // This is the photo WebView. The chat WebView is not navigated.
             current.View.CoreWebView2.IsMuted = true;
             current.View.CoreWebView2.Stop();
             current.View.CoreWebView2.Navigate("about:blank");
@@ -1200,14 +1213,14 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         string message;
         try { message = e.TryGetWebMessageAsString(); }
         catch (ArgumentException) { return; }
-        if (message == "messenger-overlay-escape") ClosePhoto(current);
+        if (message == "messenger-overlay-escape") DismissPhoto();
     }
 
     private void CloseOpenOverlay()
     {
         if (reelIsOpen && overlay is not null) CloseReel(overlay);
         else if (statusIsOpen && statusOverlay is not null) CloseStatus(statusOverlay);
-        else if (photoIsOpen && photoOverlay is not null) ClosePhoto(photoOverlay);
+        else if (photoIsOpen) DismissPhoto();
     }
 
     private void SetOverlayArmed(bool armed)
@@ -1294,9 +1307,9 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             CloseStatus(statusOverlay);
             return true;
         }
-        if (photoIsOpen && photoOverlay is not null)
+        if (PhotoClose.FromMouse(photoIsOpen, m.Msg, m.WParam).CloseOverlay)
         {
-            ClosePhoto(photoOverlay);
+            DismissPhoto();
             return true;
         }
         return false;
@@ -1324,9 +1337,9 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             CloseStatus(statusOverlay);
             return true;
         }
-        if (photoIsOpen && photoOverlay is not null && OverlayBackPill.IsBackKey((int)code, alt, control, shift))
+        if (PhotoClose.FromKey(photoIsOpen, (int)code, alt, control, shift).CloseOverlay)
         {
-            ClosePhoto(photoOverlay);
+            DismissPhoto();
             return true;
         }
         if (keyData == Keys.Escape && reelIsOpen && overlay is not null)

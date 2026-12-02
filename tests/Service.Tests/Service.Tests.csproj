@@ -15,6 +15,7 @@
     <Compile Include="..\..\ReelReturnTracker.cs" Link="ReelReturnTracker.cs" />
     <Compile Include="..\..\FacebookPhotoLinks.cs" Link="FacebookPhotoLinks.cs" />
     <Compile Include="..\..\PhotoOpen.cs" Link="PhotoOpen.cs" />
+    <Compile Include="..\..\PhotoClose.cs" Link="PhotoClose.cs" />
     <Compile Include="..\..\BareAltMenu.cs" Link="BareAltMenu.cs" />
     <Compile Include="..\..\XOverlayScript.cs" Link="XOverlayScript.cs" />
   </ItemGroup>

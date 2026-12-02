@@ -15,6 +15,7 @@ internal sealed class OverlayHost : IDisposable
     private readonly ReelLoadCoordinator coordinator = new();
     private readonly LoadingCover cover;
     private readonly bool failureBack;
+    private readonly bool photoPill;
     private readonly XBackPill? pill;
     private LogoRect? logo;
     private readonly System.Windows.Forms.Timer fadeTimer = new() { Interval = 16 };
@@ -40,6 +41,7 @@ internal sealed class OverlayHost : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(openingTitle);
         Service = service;
         failureBack = service.Surface != ServiceSurface.Overlay && !backPill;
+        photoPill = backPill;
         cover = new LoadingCover(openingTitle);
         if (backPill || service.Surface == ServiceSurface.Overlay)
         {
@@ -326,7 +328,18 @@ internal sealed class OverlayHost : IDisposable
         int dpi = View.DeviceDpi;
         int height = OverlayBackPill.HeightPixels(dpi);
         int width = pill.BodyWidth(dpi);
-        (int x, int y) = OverlayBackPill.Place(view.Width, view.Height, width, height, OverlayBackPill.MarginPixels(dpi), logo);
+        int x;
+        int y;
+        if (photoPill)
+        {
+            // Stay in the top-left and keep Facebook's top-right close control clear.
+            // ShowAt raises this window above the photo WebView.
+            (x, y, width, height) = PhotoPillLayout.Place(view.Width, view.Height, width, height, OverlayBackPill.MarginPixels(dpi), dpi);
+        }
+        else
+        {
+            (x, y) = OverlayBackPill.Place(view.Width, view.Height, width, height, OverlayBackPill.MarginPixels(dpi), logo);
+        }
         pill.ShowAt(form!, new Rectangle(view.X + x, view.Y + y, width, height), dpi);
     }
 
