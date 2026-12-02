@@ -96,15 +96,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private Uri? photoObserved;
     private Uri? photoHistoryPrevious;
     private readonly PhotoTiming photoTiming = PhotoTiming.FromStopwatch();
-    private readonly PhotoCoverSession photoCoverSession = new();
-    private readonly System.Windows.Forms.Timer photoCoverTimer = new() { Interval = 40 };
-    private PhotoCover? photoCover;
-    private Bitmap? photoSnapshot;
-    private int photoSnapshotDpi;
-    private string photoSnapshotPath = "";
-    private int photoSnapshotEpoch;
-    private bool photoCoverResume;
-    private bool photoCoverHooked;
     private bool shuttingDown;
     private bool parked;
     private bool exitRequested;
@@ -143,7 +134,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         Controls.Add(browser);
         CreateTray();
         reactionTimer.Tick += OnReactionTimer;
-        photoCoverTimer.Tick += (_, _) => OnPhotoCoverTick();
         backupTimer.Interval = (int)HiddenTrayAlerts.BackupInterval.TotalMilliseconds;
         backupTimer.Tick += (_, _) => _ = PollChatListAsync();
         backupTimer.Start();
@@ -157,7 +147,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     {
         base.OnDpiChanged(e);
         ApplyTrayAppearance();
-        SyncPhotoCover();
     }
 
     protected override void OnActivated(EventArgs e)
@@ -587,7 +576,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         bool chatNow = ReelReturnTracker.IsChat(current);
         WritePhotoTiming(photoTiming.MarkOpenSource(chatNow));
         WritePhotoTiming(photoTiming.MarkReturnSource(chatNow));
-        NotePhotoCoverDocument(current, sameDocument);
         PostPreviewState();
     }
 
@@ -638,7 +626,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         if (photoReturnBusy || savedChatUrl is null || browser.CoreWebView2 is null) return;
         photoReturnBusy = true;
         photoTiming.BeginReturn();
-        ShowReturnCover();
         try
         {
             bool canGoBack = false;
@@ -678,259 +665,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         }
     }
 
-    private void NotePhotoCoverDocument(Uri? current, bool sameDocument)
-    {
-        if (photoCoverSession.Kind == PhotoCoverKind.Return && PhotoCoverPolicy.LandedElsewhere(savedChatUrl, current))
-            HidePhotoCover("url", discardSnapshot: true);
-        else if (!photoAway && photoCoverSession.Kind == PhotoCoverKind.Open)
-            HidePhotoCover("url", discardSnapshot: true);
-        else if (photoCoverSession.Active && !sameDocument)
-            photoCoverSession.NoteDocument();
-        if (!photoAway && photoCoverSession.Kind != PhotoCoverKind.Return)
-            DiscardPhotoSnapshot();
-    }
-
-    private async Task ContinuePhotoOpenAsync(Uri target)
-    {
-        bool started = false;
-        try
-        {
-            await CaptureChatSnapshotAsync();
-            try { ShowPhotoCover(PhotoCoverKind.Open, null); }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            {
-                HidePhotoCover("failed", discardSnapshot: false);
-            }
-            if (shuttingDown || browser.CoreWebView2 is null)
-            {
-                photoCoverResume = false;
-                return;
-            }
-            started = true;
-            browser.CoreWebView2.Navigate(target.AbsoluteUri);
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            HidePhotoCover("failed", discardSnapshot: false);
-            if (!started)
-            {
-                photoCoverResume = false;
-                if (browser.CoreWebView2 is not null)
-                {
-                    try { browser.CoreWebView2.Navigate(target.AbsoluteUri); }
-                    catch (Exception nested) when (nested is not OutOfMemoryException)
-                    {
-                        // The page can already be gone. Leaving it is the same as today.
-                    }
-                }
-            }
-        }
-    }
-
-    private async Task CaptureChatSnapshotAsync()
-    {
-        if (browser.CoreWebView2 is null || savedChatUrl is null) return;
-        int epoch = ++photoSnapshotEpoch;
-        CoreWebView2 view = browser.CoreWebView2;
-        int width = browser.ClientSize.Width;
-        int height = browser.ClientSize.Height;
-        int dpi = browser.DeviceDpi;
-        string path = savedChatUrl.AbsolutePath;
-        Task capture = ReadChatSnapshotAsync(view, epoch, width, height, dpi, path);
-        Task finished = await Task.WhenAny(capture, Task.Delay(700));
-        if (finished != capture) photoSnapshotEpoch++;
-        else await capture;
-    }
-
-    private async Task ReadChatSnapshotAsync(CoreWebView2 view, int epoch, int width, int height, int dpi, string path)
-    {
-        try
-        {
-            using var stream = new MemoryStream();
-            await view.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
-            if (epoch != photoSnapshotEpoch || shuttingDown || savedChatUrl is null) return;
-            if (!string.Equals(path, savedChatUrl.AbsolutePath, StringComparison.OrdinalIgnoreCase)) return;
-            stream.Position = 0;
-            byte[] bytes = stream.ToArray();
-            void Apply()
-            {
-                if (epoch != photoSnapshotEpoch || shuttingDown || IsDisposed || savedChatUrl is null) return;
-                if (!string.Equals(path, savedChatUrl.AbsolutePath, StringComparison.OrdinalIgnoreCase)) return;
-                using var pixels = new MemoryStream(bytes);
-                using var loaded = new Bitmap(pixels);
-                if (!PhotoCoverPolicy.KeepSnapshot(loaded.Width, loaded.Height, dpi, width, height, dpi)) return;
-                var copy = new Bitmap(loaded.Width, loaded.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-                using (Graphics graphics = Graphics.FromImage(copy))
-                    graphics.DrawImage(loaded, 0, 0, loaded.Width, loaded.Height);
-                if (epoch != photoSnapshotEpoch)
-                {
-                    copy.Dispose();
-                    return;
-                }
-                DiscardPhotoSnapshot();
-                photoSnapshot = copy;
-                photoSnapshotDpi = dpi;
-                photoSnapshotPath = path;
-            }
-            if (InvokeRequired)
-            {
-                try { BeginInvoke(Apply); }
-                catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
-                {
-                    // The window is already closing.
-                }
-                return;
-            }
-            Apply();
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            // No snapshot. The open cover still hides the loading page.
-        }
-    }
-
-    private void ShowReturnCover()
-    {
-        if (!SnapshotUsable())
-        {
-            bool hadSnapshot = photoSnapshot is not null;
-            string reason = hadSnapshot && SnapshotGeometryMatches() ? "url" : "size";
-            DiscardPhotoSnapshot();
-            if (photoCoverSession.Active)
-                HidePhotoCover(hadSnapshot ? reason : "failed", discardSnapshot: false);
-            else if (hadSnapshot)
-                WritePhotoTiming(photoTiming.CoverHidden(reason, photoTiming.Milliseconds));
-            return;
-        }
-        try { ShowPhotoCover(PhotoCoverKind.Return, photoSnapshot); }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            DiscardPhotoSnapshot();
-            HidePhotoCover("failed", discardSnapshot: false);
-        }
-    }
-
-    private void ShowPhotoCover(PhotoCoverKind kind, Bitmap? snapshot)
-    {
-        if (!Visible || WindowState == FormWindowState.Minimized || browser.IsDisposed || !browser.Visible) return;
-        Rectangle view = browser.RectangleToScreen(browser.ClientRectangle);
-        if (view.Width <= 0 || view.Height <= 0) return;
-        EnsurePhotoCover();
-        if (photoCover is null || photoCover.IsDisposed) return;
-        if (kind == PhotoCoverKind.Return && snapshot is not null)
-            photoCover.ShowSnapshot(this, view, snapshot);
-        else
-            photoCover.ShowNeutral(this, view);
-        photoCoverSession.Show(kind, photoTiming.Milliseconds);
-        WritePhotoTiming(photoTiming.CoverShown(kind == PhotoCoverKind.Return ? "return" : "open"));
-        if (!photoCoverTimer.Enabled) photoCoverTimer.Start();
-        PlacePhotoPill();
-    }
-
-    private void HidePhotoCover(string reason, bool discardSnapshot)
-    {
-        long shownAt = photoCoverSession.ShownAt;
-        bool wasActive = photoCoverSession.Active;
-        photoCoverSession.Clear();
-        photoCoverTimer.Stop();
-        if (photoCover is not null && !photoCover.IsDisposed && photoCover.Visible)
-            photoCover.Hide();
-        if (discardSnapshot) DiscardPhotoSnapshot();
-        if (wasActive)
-            WritePhotoTiming(photoTiming.CoverHidden(reason, shownAt));
-        PlacePhotoPill();
-    }
-
-    private void OnPhotoCoverTick()
-    {
-        if (!photoCoverSession.Active)
-        {
-            photoCoverTimer.Stop();
-            return;
-        }
-        bool returning = photoCoverSession.Kind == PhotoCoverKind.Return;
-        string? reason = photoCoverSession.Poll(photoTiming.Milliseconds);
-        if (reason is not null)
-        {
-            HidePhotoCover(reason, discardSnapshot: returning);
-            return;
-        }
-        try { photoCover?.Advance(); }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            HidePhotoCover("failed", discardSnapshot: false);
-        }
-    }
-
-    private void SyncPhotoCover()
-    {
-        if (photoSnapshot is not null && !SnapshotUsable() && photoCoverSession.Kind != PhotoCoverKind.Return)
-            DiscardPhotoSnapshot();
-        if (!photoCoverSession.Active || photoCover is null || photoCover.IsDisposed) return;
-        if (!Visible || WindowState == FormWindowState.Minimized)
-        {
-            HidePhotoCover(WindowState == FormWindowState.Minimized ? "minimized" : "hidden", discardSnapshot: false);
-            return;
-        }
-        if (photoCoverSession.Kind == PhotoCoverKind.Return && !SnapshotUsable())
-        {
-            HidePhotoCover(SnapshotGeometryMatches() ? "url" : "size", discardSnapshot: true);
-            return;
-        }
-        if (browser.IsDisposed) return;
-        Rectangle view = browser.RectangleToScreen(browser.ClientRectangle);
-        if (view.Width <= 0 || view.Height <= 0) return;
-        photoCover.MoveTo(view);
-        PlacePhotoPill();
-    }
-
-    private void EnsurePhotoCover()
-    {
-        if (photoCover is null || photoCover.IsDisposed)
-        {
-            photoCover = new PhotoCover();
-            photoCover.Dismissed += (_, _) =>
-            {
-                if (photoCoverSession.Active)
-                    HidePhotoCover("closed", discardSnapshot: false);
-            };
-        }
-        if (photoCoverHooked) return;
-        photoCoverHooked = true;
-        EventHandler layout = (_, _) => SyncPhotoCover();
-        Move += layout;
-        Resize += layout;
-        VisibleChanged += layout;
-        browser.SizeChanged += layout;
-        browser.LocationChanged += layout;
-    }
-
-    private bool SnapshotUsable() => SnapshotGeometryMatches() && SnapshotChatMatches();
-
-    private bool SnapshotGeometryMatches() =>
-        photoSnapshot is not null &&
-        PhotoCoverPolicy.KeepSnapshot(
-            photoSnapshot.Width,
-            photoSnapshot.Height,
-            photoSnapshotDpi,
-            browser.ClientSize.Width,
-            browser.ClientSize.Height,
-            browser.DeviceDpi);
-
-    private bool SnapshotChatMatches() =>
-        savedChatUrl is not null &&
-        string.Equals(photoSnapshotPath, savedChatUrl.AbsolutePath, StringComparison.OrdinalIgnoreCase);
-
-    private void DiscardPhotoSnapshot()
-    {
-        photoCover?.ClearSnapshot();
-        Bitmap? shot = photoSnapshot;
-        photoSnapshot = null;
-        photoSnapshotDpi = 0;
-        photoSnapshotPath = "";
-        shot?.Dispose();
-    }
-
     private static bool IsReelTarget(Uri? uri) => ReelReturnTracker.IsReel(uri) || ReelReturnTracker.IsShare(uri);
 
     private bool CurrentPageIsChat() => Uri.TryCreate(browser.CoreWebView2.Source, UriKind.Absolute, out Uri? current) &&
@@ -965,13 +699,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         }
         if (e.IsRedirected) return;
         if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out Uri? target)) return;
-        if (photoCoverResume)
-        {
-            photoCoverResume = false;
-            if (!e.Cancel)
-                RememberPhotoNavigation(target);
-            return;
-        }
         if (fallbackReel is not null)
         {
             bool isFallback = target.AbsoluteUri == fallbackReel.AbsoluteUri;
@@ -988,15 +715,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         {
             e.Cancel = true;
             _ = ShowReelAsync(target);
-            return;
-        }
-        if (!e.Cancel &&
-            PhotoCoverPolicy.CoverOpen(e.IsUserInitiated, e.IsRedirected, PhotoLeave.Decide(BrowserUri(), target).Kind))
-        {
-            e.Cancel = true;
-            photoCoverResume = true;
-            RememberPhotoNavigation(target);
-            _ = ContinuePhotoOpenAsync(target);
             return;
         }
         if (!e.Cancel)
@@ -1082,10 +800,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         bool chat = ReelReturnTracker.IsChat(BrowserUri());
         WritePhotoTiming(photoTiming.MarkOpenDom(chat));
         WritePhotoTiming(photoTiming.MarkReturnDom(chat));
-        if (photoCoverSession.Kind == PhotoCoverKind.Open && !chat)
-            photoCoverSession.NoteDom(photoTiming.Milliseconds, true);
-        else if (photoCoverSession.Kind == PhotoCoverKind.Return && PhotoCoverPolicy.SameChat(savedChatUrl, BrowserUri()))
-            photoCoverSession.NoteDom(photoTiming.Milliseconds, true);
     }
 
     private void OnPhotoTimingCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
@@ -1093,8 +807,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         bool chat = ReelReturnTracker.IsChat(BrowserUri());
         WritePhotoTiming(photoTiming.MarkOpenDone(chat));
         WritePhotoTiming(photoTiming.MarkReturnDone(chat));
-        if (!e.IsSuccess && photoCoverSession.Active)
-            HidePhotoCover("failed", photoCoverSession.Kind == PhotoCoverKind.Return);
     }
 
     private static void WritePhotoTiming(string? line)
@@ -1682,11 +1394,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             CloseReel(overlay);
             return true;
         }
-        if (keyData == Keys.Escape && photoCoverSession.Active)
-        {
-            HidePhotoCover("esc", discardSnapshot: false);
-            return true;
-        }
         if (!reelIsOpen && PhotoLeave.FromAltLeft(photoAway, (int)code, alt, control, shift))
         {
             ReturnToSavedChat();
@@ -1724,15 +1431,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         DiscardReel();
         if (statusOverlay is not null && statusIsOpen) CloseStatus(statusOverlay);
         DiscardStatus();
-        photoCoverTimer.Stop();
-        photoCoverTimer.Dispose();
-        DiscardPhotoSnapshot();
-        if (photoCover is not null)
-        {
-            photoCover.AllowDispose();
-            photoCover.Dispose();
-            photoCover = null;
-        }
         photoPill?.Dispose();
         photoPill = null;
         if (tray is not null)
@@ -1897,11 +1595,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         if (ChatListMessage.TryParse(raw, out bool chatListReadable, out IReadOnlyList<ChatThread> threads, out string activeHref))
         {
             if (chatListReadable)
-            {
-                if (threads.Count > 0 && PhotoCoverPolicy.SameChat(savedChatUrl, source))
-                    photoCoverSession.NoteContent();
                 DeliverChatList(threads, activeHref, HiddenTraySource.PageEvent);
-            }
             else
             {
                 summary.NoteChatList(false, threads, DateTimeOffset.Now);

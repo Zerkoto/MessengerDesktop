@@ -116,26 +116,6 @@ public class PhotoTimingTests
     }
 
     [Fact]
-    public void Cover_lines_are_milliseconds_only_and_reject_a_url_or_path()
-    {
-        PhotoTiming timing = Clock();
-        now = 1_000;
-        timing.BeginOpen();
-        now = 1_040;
-        Assert.Null(timing.CoverShown("https://www.facebook.com/photo"));
-        Assert.Equal("photo-cover show reason=open ms=40", timing.CoverShown("open"));
-        now = 5_000;
-        timing.BeginReturn();
-        now = 5_019;
-        Assert.Equal("photo-cover show reason=return ms=19", timing.CoverShown("return"));
-        now = 7_200;
-        Assert.Null(timing.CoverHidden("/messages/t/123", 5_019));
-        Assert.Equal("photo-cover hide reason=dom covered=2181", timing.CoverHidden("dom", 5_019));
-        Assert.Equal("photo-cover hide reason=timeout covered=0", timing.CoverHidden("timeout", 7_200));
-        Assert.Null(timing.CoverHidden("dom", -1));
-    }
-
-    [Fact]
     public void A_backwards_clock_does_not_produce_a_negative_duration()
     {
         PhotoTiming timing = Clock();

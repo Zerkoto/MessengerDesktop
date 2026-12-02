@@ -34,23 +34,6 @@ internal sealed class PhotoTiming
         return new PhotoTiming(() => watch.ElapsedMilliseconds);
     }
 
-    public long Milliseconds => now();
-
-    public string? CoverShown(string? reason)
-    {
-        if (reason is not ("open" or "return")) return null;
-        long start = reason == "open" ? openStart : returnStart;
-        if (start < 0) return null;
-        return "photo-cover show reason=" + reason + " ms=" + Delta(start, now());
-    }
-
-    public string? CoverHidden(string? reason, long shownAt)
-    {
-        if (shownAt < 0 || reason is not ("dom" or "timeout" or "failed" or "size" or "url" or "esc" or "minimized" or "hidden" or "closed"))
-            return null;
-        return "photo-cover hide reason=" + reason + " covered=" + Delta(shownAt, now());
-    }
-
     public void BeginOpen()
     {
         if (openStart >= 0 && !openLogged) return;
