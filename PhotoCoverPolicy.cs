@@ -22,6 +22,17 @@ internal static class PhotoCoverPolicy
         capturedWidth > 0 && capturedHeight > 0 && capturedDpi > 0
         && capturedWidth == viewWidth && capturedHeight == viewHeight && capturedDpi == viewDpi;
 
+    // A return with no finished snapshot uses the neutral cover. Geometry and
+    // the chat path still have to match before the bitmap is shown.
+    public static bool UseSnapshot(bool captured, bool geometryMatches, bool sameChat) =>
+        captured && geometryMatches && sameChat;
+
+    public static string SnapshotLine(long milliseconds, bool ok)
+    {
+        if (milliseconds < 0) milliseconds = 0;
+        return "photo-cover snapshot ms=" + milliseconds + " ok=" + (ok ? "true" : "false");
+    }
+
     public static bool SameChat(Uri? saved, Uri? landed)
     {
         if (!ReelReturnTracker.IsChat(saved) || !ReelReturnTracker.IsChat(landed)) return false;

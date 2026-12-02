@@ -34,6 +34,25 @@ public class PhotoCoverTests
     }
 
     [Fact]
+    public void Return_uses_the_snapshot_only_when_it_has_arrived_and_still_matches()
+    {
+        Assert.True(PhotoCoverPolicy.UseSnapshot(captured: true, geometryMatches: true, sameChat: true));
+        Assert.False(PhotoCoverPolicy.UseSnapshot(captured: false, geometryMatches: true, sameChat: true));
+        Assert.False(PhotoCoverPolicy.UseSnapshot(captured: true, geometryMatches: false, sameChat: true));
+        Assert.False(PhotoCoverPolicy.UseSnapshot(captured: true, geometryMatches: true, sameChat: false));
+    }
+
+    [Fact]
+    public void Snapshot_trace_is_milliseconds_and_a_boolean()
+    {
+        Assert.Equal("photo-cover snapshot ms=42 ok=true", PhotoCoverPolicy.SnapshotLine(42, true));
+        Assert.Equal("photo-cover snapshot ms=0 ok=false", PhotoCoverPolicy.SnapshotLine(-8, false));
+        string line = PhotoCoverPolicy.SnapshotLine(700, false);
+        Assert.DoesNotContain("http", line, StringComparison.Ordinal);
+        Assert.DoesNotContain("/", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_different_chat_discards_the_snapshot_and_the_same_path_does_not()
     {
         Assert.True(PhotoCoverPolicy.SameChat(Chat, SameChat));
