@@ -95,6 +95,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private Uri? savedChatUrl;
     private Uri? photoObserved;
     private Uri? photoHistoryPrevious;
+    private readonly PhotoTiming photoTiming = PhotoTiming.FromStopwatch();
     private bool shuttingDown;
     private bool parked;
     private bool exitRequested;
@@ -521,6 +522,8 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             browser.CoreWebView2.NavigationStarting += OnChatNavigationStarting;
             browser.CoreWebView2.NewWindowRequested += OnChatNewWindowRequested;
             browser.CoreWebView2.NavigationCompleted += OnMainNavigationCompleted;
+            browser.CoreWebView2.NavigationCompleted += OnPhotoTimingCompleted;
+            browser.CoreWebView2.DOMContentLoaded += OnPhotoTimingDom;
             browser.CoreWebView2.DocumentTitleChanged += OnDocumentTitleChanged;
             WireNotifications(browser.CoreWebView2);
             await GrantNotificationPermissionsAsync();
@@ -570,6 +573,9 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         }
         NotePhotoTransition(photoObserved, current, commit: true);
         photoObserved = current;
+        bool chatNow = ReelReturnTracker.IsChat(current);
+        WritePhotoTiming(photoTiming.MarkOpenSource(chatNow));
+        WritePhotoTiming(photoTiming.MarkReturnSource(chatNow));
         PostPreviewState();
     }
 
@@ -584,6 +590,8 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         photoPreviousArmed = true;
         if (ReelReturnTracker.IsChat(from))
             savedChatUrl = from;
+        if (PhotoLeave.Decide(from, target).Kind == PhotoLeaveKind.LeftChat)
+            photoTiming.BeginOpen();
     }
 
     private void NotePhotoTransition(Uri? from, Uri? to, bool commit)
@@ -617,6 +625,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     {
         if (photoReturnBusy || savedChatUrl is null || browser.CoreWebView2 is null) return;
         photoReturnBusy = true;
+        photoTiming.BeginReturn();
         try
         {
             bool canGoBack = false;
@@ -642,6 +651,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             if (shuttingDown || browser.CoreWebView2 is null || savedChatUrl is null) return;
             bool goBack = PhotoLeave.PreferGoBack(canGoBack, previous, savedChatUrl);
             Trace.WriteLine(PhotoLeave.ReturnLine(goBack));
+            WritePhotoTiming(photoTiming.SetReturnMethod(goBack ? "goback" : "navigate"));
             if (goBack) browser.CoreWebView2.GoBack();
             else browser.CoreWebView2.Navigate(savedChatUrl.AbsoluteUri);
         }
@@ -678,6 +688,8 @@ internal sealed class MessengerWindow : Form, IMessageFilter
 
     private void OnChatNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
+        bool chatTarget = Uri.TryCreate(e.Uri, UriKind.Absolute, out Uri? timingTarget) && ReelReturnTracker.IsChat(timingTarget);
+        WritePhotoTiming(photoTiming.MarkReturnNavigation(chatTarget));
         // External http(s), including an l.facebook.com or lm.facebook.com shim, opens
         // outside. In-app hosts, X status links, and reels continue below.
         if (OpenExternally(e.Uri))
@@ -781,6 +793,25 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         {
             await ReturnToChatAsync(destination!, current!);
         }
+    }
+
+    private void OnPhotoTimingDom(object? sender, CoreWebView2DOMContentLoadedEventArgs e)
+    {
+        bool chat = ReelReturnTracker.IsChat(BrowserUri());
+        WritePhotoTiming(photoTiming.MarkOpenDom(chat));
+        WritePhotoTiming(photoTiming.MarkReturnDom(chat));
+    }
+
+    private void OnPhotoTimingCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
+    {
+        bool chat = ReelReturnTracker.IsChat(BrowserUri());
+        WritePhotoTiming(photoTiming.MarkOpenDone(chat));
+        WritePhotoTiming(photoTiming.MarkReturnDone(chat));
+    }
+
+    private static void WritePhotoTiming(string? line)
+    {
+        if (line is not null) Trace.WriteLine(line);
     }
 
     private async void OnMainNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
