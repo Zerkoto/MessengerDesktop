@@ -71,6 +71,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private CoreWebView2Environment? xEnvironment;
     private OverlayHost? overlay;
     private OverlayHost? statusOverlay;
+    private OverlayHost? photoOverlay;
     private NotifyIcon? tray;
     private readonly TraySummary summary = new();
     private readonly System.Windows.Forms.Timer trayClickTimer = new();
@@ -81,8 +82,10 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private DateTime trayDoubleClickedUtc = DateTime.MinValue;
     private Task? reelInitialization;
     private Task? statusInitialization;
+    private Task? photoInitialization;
     private bool reelIsOpen;
     private bool statusIsOpen;
+    private bool photoIsOpen;
     private bool shuttingDown;
     private bool parked;
     private bool exitRequested;
@@ -99,6 +102,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private CoreWebView2Notification? untaggedWebNotification;
     private long reelGeneration;
     private long statusGeneration;
+    private long photoGeneration;
     private Uri? fallbackReel;
     private long sourceRevision;
     private FormWindowState restoreState = FormWindowState.Maximized;
@@ -569,15 +573,21 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private void OnChatNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
         // External http(s), including an l.facebook.com or lm.facebook.com shim, opens
-        // outside. In-app hosts, X status links, and reels continue below.
+        // outside. In-app hosts, X status links, reels, and photos continue below.
         if (OpenExternally(e.Uri))
         {
             e.Cancel = true;
             return;
         }
-        // Redirects are part of a navigation already allowed or canceled above.
-        if (e.IsRedirected) return;
         if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out Uri? target)) return;
+        // A redirect to a photo still leaves the chat. Other redirects stay with the
+        // navigation that was already allowed, and an unknown www.facebook.com target is logged.
+        if (e.IsRedirected)
+        {
+            if (TryOpenPhoto(target)) e.Cancel = true;
+            else NoteUnhandledPhotoLeave(target);
+            return;
+        }
         if (fallbackReel is not null)
         {
             bool isFallback = target.AbsoluteUri == fallbackReel.AbsoluteUri;
@@ -594,7 +604,14 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         {
             e.Cancel = true;
             _ = ShowReelAsync(target);
+            return;
         }
+        if (TryOpenPhoto(target))
+        {
+            e.Cancel = true;
+            return;
+        }
+        NoteUnhandledPhotoLeave(target);
     }
 
     private void OnChatNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -616,7 +633,9 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         {
             e.Handled = true;
             _ = ShowReelAsync(target);
+            return;
         }
+        if (TryOpenPhoto(target)) e.Handled = true;
     }
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -872,7 +891,25 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         current.Dispose();
     }
 
-    private bool OverlayBusy => reelIsOpen || statusIsOpen;
+    private bool OverlayBusy => reelIsOpen || statusIsOpen || photoIsOpen;
+
+    private Uri? CurrentBrowserUri() =>
+        Uri.TryCreate(browser.CoreWebView2.Source, UriKind.Absolute, out Uri? current) ? current : null;
+
+    private bool TryOpenPhoto(Uri target)
+    {
+        if (shuttingDown || webEnvironment is null) return false;
+        if (!PhotoOpen.Decide(CurrentBrowserUri(), target, OverlayBusy).Intercept) return false;
+        _ = ShowPhotoAsync(target);
+        return true;
+    }
+
+    private void NoteUnhandledPhotoLeave(Uri target)
+    {
+        string? line = PhotoOpen.UnhandledLeave(DateTimeOffset.Now, CurrentBrowserUri(), target);
+        if (line is null) return;
+        Trace.WriteLine(line);
+    }
 
     private async Task<CoreWebView2Environment> EnsureXEnvironmentAsync()
     {
@@ -1025,10 +1062,152 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         if (message == "messenger-overlay-escape") CloseStatus(current);
     }
 
+    private Task EnsurePhotoReadyAsync()
+    {
+        if (photoInitialization is not null) return photoInitialization;
+        if (webEnvironment is null) throw new InvalidOperationException("The browser environment is not ready.");
+        var current = new OverlayHost(ServiceCatalog.Facebook, "Opening photo", backPill: true);
+        current.Container.Visible = false;
+        photoOverlay = current;
+        current.BackRequested += (_, _) => ClosePhoto(current);
+        Controls.Add(current.Container);
+        _ = current.View.Handle;
+        photoInitialization = InitializePhotoAsync(current);
+        return photoInitialization;
+    }
+
+    private async Task InitializePhotoAsync(OverlayHost current)
+    {
+        CoreWebView2Environment? environment = webEnvironment;
+        if (environment is null) return;
+        await current.View.EnsureCoreWebView2Async(environment);
+        if (shuttingDown) return;
+        current.View.CoreWebView2.WebMessageReceived += (_, e) => OnPhotoMessage(current, e);
+        await current.View.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(OverlayEscapeScript.Source);
+        await current.View.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(PhotoBackKeys.Source);
+        current.View.CoreWebView2.NavigationStarting += (_, e) =>
+        {
+            if (photoOverlay != current || !photoIsOpen) return;
+            if (OpenExternally(e.Uri))
+            {
+                e.Cancel = true;
+                return;
+            }
+            current.NavigationStarting(e.Uri, e.NavigationId);
+        };
+        current.View.CoreWebView2.NewWindowRequested += (_, e) =>
+        {
+            if (photoOverlay != current || !photoIsOpen) return;
+            if (!OpenExternally(e.Uri)) return;
+            e.Handled = true;
+        };
+        current.View.CoreWebView2.DOMContentLoaded += (_, e) =>
+        {
+            if (photoOverlay != current || !photoIsOpen) return;
+            current.NotifyContentReady(e.NavigationId);
+            current.Present(this);
+        };
+        current.View.CoreWebView2.NavigationCompleted += (_, e) =>
+        {
+            if (photoOverlay != current || !photoIsOpen) return;
+            if (!e.IsSuccess) current.NotifyNavigationFailed(e.NavigationId);
+            else current.NotifyContentReady(e.NavigationId);
+            current.Present(this);
+        };
+        current.View.CoreWebView2.ProcessFailed += (_, _) =>
+        {
+            if (photoOverlay == current && photoIsOpen) current.NotifyProcessFailed();
+        };
+        if (!shuttingDown) current.Ready = true;
+    }
+
+    private async Task ShowPhotoAsync(Uri target)
+    {
+        PhotoOpenDecision decision = PhotoOpen.Decide(CurrentBrowserUri(), target, OverlayBusy);
+        if (!decision.Intercept || decision.ReturnChat is null || shuttingDown || webEnvironment is null) return;
+        // ReturnChat stays in the chat WebView. Hiding the overlay reveals it, scroll and all.
+        photoIsOpen = true;
+        SetOverlayArmed(true);
+        long generation = ++photoGeneration;
+        try
+        {
+            Task ready = EnsurePhotoReadyAsync();
+            OverlayHost current = photoOverlay!;
+            current.BeginLoading(target);
+            current.Container.Visible = true;
+            current.Container.BringToFront();
+            current.Container.PerformLayout();
+            current.Present(this);
+            await ready;
+            if (shuttingDown || !photoIsOpen || photoGeneration != generation || photoOverlay != current || !current.Ready)
+            {
+                if (!shuttingDown && photoIsOpen && photoGeneration == generation && photoOverlay == current)
+                    ClosePhoto(current);
+                else if (photoOverlay == current && !photoIsOpen)
+                    current.EndLoading();
+                if (!OverlayBusy) SetOverlayArmed(false);
+                return;
+            }
+            current.View.CoreWebView2.IsMuted = false;
+            current.View.CoreWebView2.Navigate(target.AbsoluteUri);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Leave the chat where it is. A failed overlay must not reload Messenger.
+            if (!shuttingDown && photoIsOpen && photoGeneration == generation)
+            {
+                photoIsOpen = false;
+                DiscardPhoto();
+                SetOverlayArmed(false);
+            }
+        }
+    }
+
+    private void ClosePhoto(OverlayHost current)
+    {
+        if (!photoIsOpen || photoOverlay != current) return;
+        photoIsOpen = false;
+        photoGeneration++;
+        SetOverlayArmed(false);
+        current.EndLoading();
+        current.Container.Visible = false;
+        if (!current.Ready) return;
+        try
+        {
+            current.View.CoreWebView2.IsMuted = true;
+            current.View.CoreWebView2.Stop();
+            current.View.CoreWebView2.Navigate("about:blank");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            DiscardPhoto();
+        }
+    }
+
+    private void DiscardPhoto()
+    {
+        OverlayHost? current = photoOverlay;
+        photoOverlay = null;
+        photoInitialization = null;
+        if (current is null) return;
+        Controls.Remove(current.Container);
+        current.Dispose();
+    }
+
+    private void OnPhotoMessage(OverlayHost current, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        if (!photoIsOpen || photoOverlay != current) return;
+        string message;
+        try { message = e.TryGetWebMessageAsString(); }
+        catch (ArgumentException) { return; }
+        if (message == "messenger-overlay-escape") ClosePhoto(current);
+    }
+
     private void CloseOpenOverlay()
     {
         if (reelIsOpen && overlay is not null) CloseReel(overlay);
         else if (statusIsOpen && statusOverlay is not null) CloseStatus(statusOverlay);
+        else if (photoIsOpen && photoOverlay is not null) ClosePhoto(photoOverlay);
     }
 
     private void SetOverlayArmed(bool armed)
@@ -1109,10 +1288,18 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     {
         // Posted bare-Alt menu commands are dropped here. Sent ones are dropped in WndProc.
         if (BareAltMenu.ShouldIgnore(m.Msg, m.WParam, m.LParam)) return true;
-        if (!statusIsOpen || statusOverlay is null) return false;
         if (!OverlayBackPill.IsXButton1Down(m.Msg, m.WParam)) return false;
-        CloseStatus(statusOverlay);
-        return true;
+        if (statusIsOpen && statusOverlay is not null)
+        {
+            CloseStatus(statusOverlay);
+            return true;
+        }
+        if (photoIsOpen && photoOverlay is not null)
+        {
+            ClosePhoto(photoOverlay);
+            return true;
+        }
+        return false;
     }
 
     protected override void WndProc(ref Message m)
@@ -1135,6 +1322,11 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         if (statusIsOpen && statusOverlay is not null && OverlayBackPill.IsBackKey((int)code, alt, control, shift))
         {
             CloseStatus(statusOverlay);
+            return true;
+        }
+        if (photoIsOpen && photoOverlay is not null && OverlayBackPill.IsBackKey((int)code, alt, control, shift))
+        {
+            ClosePhoto(photoOverlay);
             return true;
         }
         if (keyData == Keys.Escape && reelIsOpen && overlay is not null)
@@ -1165,10 +1357,13 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         DisposeTray();
         reelGeneration++;
         statusGeneration++;
+        photoGeneration++;
         if (overlay is not null && reelIsOpen) CloseReel(overlay);
         DiscardReel();
         if (statusOverlay is not null && statusIsOpen) CloseStatus(statusOverlay);
         DiscardStatus();
+        if (photoOverlay is not null && photoIsOpen) ClosePhoto(photoOverlay);
+        DiscardPhoto();
         if (tray is not null)
         {
             tray.Visible = false;
@@ -1685,6 +1880,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     {
         if (overlay is not null && reelIsOpen) CloseReel(overlay);
         if (statusOverlay is not null && statusIsOpen) CloseStatus(statusOverlay);
+        if (photoOverlay is not null && photoIsOpen) ClosePhoto(photoOverlay);
         BringToForeground();
         Uri target = NotificationNavigation.OpenTarget(url, tag);
         summary.MarkChatRead(string.IsNullOrWhiteSpace(url) ? tag : url, "open-chat");

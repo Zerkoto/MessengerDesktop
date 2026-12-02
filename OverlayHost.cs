@@ -34,14 +34,14 @@ internal sealed class OverlayHost : IDisposable
     public event EventHandler? BackRequested;
     public bool Ready { get; set; }
 
-    public OverlayHost(ServiceDefinition service, string openingTitle)
+    public OverlayHost(ServiceDefinition service, string openingTitle, bool backPill = false)
     {
         ArgumentNullException.ThrowIfNull(service);
         ArgumentException.ThrowIfNullOrWhiteSpace(openingTitle);
         Service = service;
-        failureBack = service.Surface != ServiceSurface.Overlay;
+        failureBack = service.Surface != ServiceSurface.Overlay && !backPill;
         cover = new LoadingCover(openingTitle);
-        if (service.Surface == ServiceSurface.Overlay)
+        if (backPill || service.Surface == ServiceSurface.Overlay)
         {
             pill = new XBackPill();
             pill.BackClicked += (_, _) => BackRequested?.Invoke(this, EventArgs.Empty);
