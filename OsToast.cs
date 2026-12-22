@@ -28,6 +28,10 @@ internal static class OsToast
             var builder = new ToastContentBuilder();
             builder.AddText(content.Title);
             builder.AddText(content.Body);
+            // Messenger's page plays the only notification sound. A Windows
+            // toast chime on top of that is a second ding.
+            if (NotificationAlertPolicy.ToastAudioSilent)
+                builder.AddAudio(new ToastAudio { Silent = true });
             if (!string.IsNullOrEmpty(content.ImagePath) && File.Exists(content.ImagePath))
                 builder.AddAppLogoOverride(new Uri(Path.GetFullPath(content.ImagePath)), ToastGenericAppLogoCrop.Circle, content.Title);
             if (!string.IsNullOrEmpty(content.Url)) builder.AddArgument("url", content.Url);
