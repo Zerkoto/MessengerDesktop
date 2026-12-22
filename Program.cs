@@ -536,7 +536,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             _ = browser.Handle;
             string dataFolder = ServiceCatalog.Facebook.ProfileFolder(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
-            var options = new CoreWebView2EnvironmentOptions(BackgroundThrottling.BrowserArguments);
+            var options = new CoreWebView2EnvironmentOptions(BackgroundThrottling.ChatBrowserArguments);
             webEnvironment = await CoreWebView2Environment.CreateAsync(
                 browserExecutableFolder: null,
                 userDataFolder: dataFolder,
@@ -1723,6 +1723,14 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             SyncBrowserMute();
             if (FocusAssistSuppressesPopup())
                 return;
+            bool muted = false;
+            try { muted = browser.CoreWebView2?.IsMuted ?? false; }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                muted = false;
+            }
+
+            Trace.WriteLine("alert-audio muted=" + muted + " win=" + WindowState + " parked=" + parked);
             if (!osToastsReady || !OsToast.TryShow(content))
                 ShowBalloon(content);
         }

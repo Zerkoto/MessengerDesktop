@@ -9,4 +9,9 @@ internal static class BackgroundThrottling
 {
     public const string BrowserArguments =
         "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion";
+
+    // Chat notifications play Messenger's own tone before any click in the page.
+    // The X overlay keeps BrowserArguments so its videos do not autoplay.
+    public const string ChatBrowserArguments =
+        BrowserArguments + " --autoplay-policy=no-user-gesture-required";
 }

@@ -41,10 +41,10 @@ PR2 is split. PR2a is the .NET 10 retarget and the stack decision below. PR2b ad
 
 The close button parks the form off-screen (`TrayParking`). It does not call `Form.Hide()`, minimize the window, or `TrySuspendAsync`. Those paths set the WebView2 controller's `IsVisible` to false. Chromium then suspends the renderer: the chat-list observer can still update the tray, but page notifications and audio do not run until the window is shown again. The browser switches do not override that.
 
-The WebView2 environment is created with `BackgroundThrottling.BrowserArguments`, and the controller's memory target is set to normal:
+The chat WebView2 environment is created with `BackgroundThrottling.ChatBrowserArguments`, and the controller's memory target is set to normal. The X overlay keeps `BackgroundThrottling.BrowserArguments` so overlay videos do not autoplay:
 
 ```text
---disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion
+--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows --disable-features=CalculateNativeWinOcclusion --autoplay-policy=no-user-gesture-required
 ```
 
 `disable-background-timer-throttling` keeps `setTimeout` / `setInterval` from slowing down. `disable-renderer-backgrounding` and `disable-backgrounding-occluded-windows` keep the renderer from being treated as a background tab. `CalculateNativeWinOcclusion` is the Chromium check that freezes a window Windows reports as covered. Parking keeps the controller visible so those switches still apply. Exit disposes the tray icon and the WebView2 controls, which ends the WebView processes.
