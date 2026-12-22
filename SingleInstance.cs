@@ -17,8 +17,10 @@ internal static class NativeForeground
     public static void YieldToNextWindow(IntPtr handle)
     {
         if (handle == IntPtr.Zero) return;
+        // Move behind first, then walk from the top. GW_HWNDNEXT from a window
+        // already at the bottom misses the window that was behind Messenger.
         SetWindowPos(handle, HwndBottom, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
-        IntPtr next = GetWindow(handle, GwHwndNext);
+        IntPtr next = GetTopWindow(IntPtr.Zero);
         while (next != IntPtr.Zero)
         {
             if (next != handle
@@ -33,6 +35,10 @@ internal static class NativeForeground
 
             next = GetWindow(next, GwHwndNext);
         }
+
+        IntPtr shell = GetShellWindow();
+        if (shell != IntPtr.Zero && shell != handle)
+            SetForegroundWindow(shell);
     }
 
     private static readonly IntPtr HwndBottom = new(1);
@@ -52,6 +58,12 @@ internal static class NativeForeground
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetTopWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetShellWindow();
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr window, uint command);
