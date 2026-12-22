@@ -1,8 +1,8 @@
 namespace MessengerDesktop;
 
-// How the window leaves the screen without telling WebView2 it is invisible.
-// Form.Hide() and a minimized window both set the controller's IsVisible to
-// false, and Chromium then drops notifications and audio.
+// How Close and --minimized startup leave the screen without telling
+// WebView2 the controller is invisible. Form.Hide() sets IsVisible to false,
+// and Chromium then drops notifications and audio. Minimize is native.
 internal readonly record struct TrayParkingPlan(
     bool FormVisible,
     bool ShowInTaskbar,

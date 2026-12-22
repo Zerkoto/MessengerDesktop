@@ -18,6 +18,9 @@
     <Compile Include="..\..\PhotoTiming.cs" Link="PhotoTiming.cs" />
     <Compile Include="..\..\BareAltMenu.cs" Link="BareAltMenu.cs" />
     <Compile Include="..\..\XOverlayScript.cs" Link="XOverlayScript.cs" />
+    <Compile Include="..\..\FocusAssist.cs" Link="FocusAssist.cs" />
+    <Compile Include="..\..\BackgroundThrottling.cs" Link="BackgroundThrottling.cs" />
+    <Compile Include="..\..\MinimizedBrowserSurface.cs" Link="MinimizedBrowserSurface.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

@@ -90,3 +90,21 @@ internal static class BadgeLog
         return Convert.ToHexString(bytes, 0, 4).ToLowerInvariant();
     }
 }
+
+// One diagnostic line for an allowed alert. Message text is not written.
+internal static class AlertAudioLog
+{
+    public static string Line(
+        DateTimeOffset at,
+        bool muted,
+        string windowState,
+        bool parked,
+        string controllerVisible,
+        bool documentPlayingAudio) =>
+        at.ToString("o")
+        + " alert-audio muted=" + muted
+        + " win=" + windowState
+        + " parked=" + parked
+        + " ctrlVisible=" + controllerVisible
+        + " isPlayingAudio=" + documentPlayingAudio;
+}

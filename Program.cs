@@ -51,7 +51,7 @@ internal static class Program
 
 internal sealed class MessengerWindow : Form, IMessageFilter
 {
-    private readonly WebView2 browser = new AppWebView() { Dock = DockStyle.Fill };
+    private readonly AppWebView browser = new() { Dock = DockStyle.Fill };
     private readonly ReelReturnTracker reelReturn = new();
     private readonly SingleInstance lifetime;
     private readonly StartupRegistration startup;
@@ -135,7 +135,11 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         CreateTray();
         reactionTimer.Tick += OnReactionTimer;
         backupTimer.Interval = (int)HiddenTrayAlerts.BackupInterval.TotalMilliseconds;
-        backupTimer.Tick += (_, _) => _ = PollChatListAsync();
+        backupTimer.Tick += (_, _) =>
+        {
+            SyncBrowserMute();
+            _ = PollChatListAsync();
+        };
         backupTimer.Start();
         toasts.Attach(OnToastActivated);
         osToastsReady = OsToast.TryEnable(toasts);
@@ -158,7 +162,23 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         if (browser.CoreWebView2 is not null)
             MarkOpenChat("activated");
 
+        SyncBrowserMute();
         _ = PollChatListAsync();
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (shuttingDown || IsDisposed) return;
+        SyncBrowserMute();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (shuttingDown || IsDisposed) return;
+        if (WindowState == FormWindowState.Minimized)
+            browser.KeepControllerSurface();
     }
 
     private void MarkOpenChat(string trigger)
@@ -202,6 +222,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         {
             muteTimer.Stop();
             ApplyTrayAppearance();
+            SyncBrowserMute();
         };
         ApplyTrayAppearance();
     }
@@ -397,6 +418,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         }
 
         ArmMuteTimer(now);
+        SyncBrowserMute();
     }
 
     private void ArmMuteTimer(DateTimeOffset now)
@@ -455,6 +477,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         Activate();
         NativeForeground.BringToFront(Handle);
         TaskbarBadge.Apply(Handle, unreadCount);
+        SyncBrowserMute();
     }
 
     private void HideToTray()
@@ -483,9 +506,29 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             WindowState = FormWindowState.Normal;
         StartPosition = FormStartPosition.Manual;
         Location = new Point(plan.X, plan.Y);
+        SyncBrowserMute();
     }
 
     private bool WindowIsForeground => !parked && Visible && ContainsFocus;
+
+    // Chat audio only. Reel and X overlay mute stays on those WebViews.
+    private void SyncBrowserMute()
+    {
+        if (shuttingDown || IsDisposed || browser.CoreWebView2 is null) return;
+        try
+        {
+            bool muted = NotificationAlertPolicy.ShouldMuteChatAudio(
+                WindowIsForeground,
+                FocusAssist.IsActive(),
+                summary.IsMuted(DateTimeOffset.Now));
+            if (browser.CoreWebView2.IsMuted != muted)
+                browser.CoreWebView2.IsMuted = muted;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // The chat WebView can already be gone during shutdown.
+        }
+    }
 
     private void ExitApplication()
     {
@@ -501,7 +544,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             _ = browser.Handle;
             string dataFolder = ServiceCatalog.Facebook.ProfileFolder(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
-            var options = new CoreWebView2EnvironmentOptions(BackgroundThrottling.BrowserArguments);
+            var options = new CoreWebView2EnvironmentOptions(BackgroundThrottling.ChatBrowserArguments);
             webEnvironment = await CoreWebView2Environment.CreateAsync(
                 browserExecutableFolder: null,
                 userDataFolder: dataFolder,
@@ -533,6 +576,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(EmbeddedScripts.XLinkPreview);
             await browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(EmbeddedScripts.PhotoViewer);
             await ApplyChatListWatchAsync();
+            SyncBrowserMute();
             Uri start = pendingChat ?? ServiceCatalog.Facebook.Home;
             pendingChat = null;
             initialNavigationStarted = true;
@@ -1653,10 +1697,10 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         hiddenAlerts.NotePage(message, now);
         string icon = message.Icon;
         string appIcon = AppIcon();
-        _ = PresentMessageAsync(message, icon, appIcon, playSound: !WindowIsForeground);
+        _ = PresentMessageAsync(message, icon, appIcon);
     }
 
-    private async Task PresentMessageAsync(NotificationRecord message, string icon, string appIcon, bool playSound)
+    private async Task PresentMessageAsync(NotificationRecord message, string icon, string appIcon)
     {
         string? downloaded = null;
         try
@@ -1684,10 +1728,12 @@ internal sealed class MessengerWindow : Form, IMessageFilter
                 HiddenTraySource.PageEvent,
                 HiddenTrayAlerts.ThreadKey(content.Url, content.Title),
                 content.ToastGroup == ToastTags.ReactionGroup));
+            SyncBrowserMute();
+            if (FocusAssistSuppressesPopup())
+                return;
+            LogAlertAudio();
             if (!osToastsReady || !OsToast.TryShow(content))
                 ShowBalloon(content);
-            if (playSound)
-                NotificationSound.Play();
         }
 
         try
@@ -1822,6 +1868,9 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         // While the window is not the foreground, the chat-list poll owns the
         // toast. The title heuristic still fills the tray summary above.
         if (!WindowIsForeground) return;
+        SyncBrowserMute();
+        if (FocusAssistSuppressesPopup())
+            return;
         DateTimeOffset now = DateTimeOffset.Now;
         ReactionToast toast = summary.TryReactionToast(now, out ReactionToast parsed)
             ? parsed
@@ -1897,10 +1946,57 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         Trace.WriteLine(notice.Log);
         string icon = notice.Toast.ImagePath.Length > 0 ? notice.Toast.ImagePath : AppIcon();
         NotificationToastContent content = notice.Toast with { ImagePath = icon };
+        SyncBrowserMute();
+        if (FocusAssistSuppressesPopup())
+            return;
+        LogAlertAudio();
         if (!osToastsReady || !OsToast.TryShow(content))
             ShowBalloon(content);
-        if (notice.Sound)
-            NotificationSound.Play();
+    }
+
+    private void LogAlertAudio()
+    {
+        bool muted = false;
+        bool playing = false;
+        string controllerVisible = "unknown";
+        try { muted = browser.CoreWebView2?.IsMuted ?? false; }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            muted = false;
+        }
+
+        try { playing = browser.CoreWebView2?.IsDocumentPlayingAudio ?? false; }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            playing = false;
+        }
+
+        try
+        {
+            bool? visible = browser.TryControllerVisible();
+            if (visible is bool value)
+                controllerVisible = value ? "True" : "False";
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            controllerVisible = "unknown";
+        }
+
+        Trace.WriteLine(AlertAudioLog.Line(
+            DateTimeOffset.Now,
+            muted,
+            WindowState.ToString(),
+            parked,
+            controllerVisible,
+            playing));
+    }
+
+    private bool FocusAssistSuppressesPopup()
+    {
+        FocusAssistSnapshot snapshot = FocusAssist.Query();
+        if (NotificationAlertPolicy.ShouldShowPopup(snapshot.Active)) return false;
+        Trace.WriteLine(FocusAssist.SuppressionLogLine(snapshot));
+        return true;
     }
 
     private static string Clip(string value, int max)
