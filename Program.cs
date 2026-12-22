@@ -51,7 +51,7 @@ internal static class Program
 
 internal sealed class MessengerWindow : Form, IMessageFilter
 {
-    private readonly WebView2 browser = new AppWebView() { Dock = DockStyle.Fill };
+    private readonly AppWebView browser = new() { Dock = DockStyle.Fill };
     private readonly ReelReturnTracker reelReturn = new();
     private readonly SingleInstance lifetime;
     private readonly StartupRegistration startup;
@@ -171,6 +171,14 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         base.OnDeactivate(e);
         if (shuttingDown || IsDisposed) return;
         SyncBrowserMute();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (shuttingDown || IsDisposed) return;
+        if (WindowState == FormWindowState.Minimized)
+            browser.KeepControllerSurface();
     }
 
     private void MarkOpenChat(string trigger)
@@ -1723,14 +1731,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             SyncBrowserMute();
             if (FocusAssistSuppressesPopup())
                 return;
-            bool muted = false;
-            try { muted = browser.CoreWebView2?.IsMuted ?? false; }
-            catch (Exception error) when (error is not OutOfMemoryException)
-            {
-                muted = false;
-            }
-
-            Trace.WriteLine("alert-audio muted=" + muted + " win=" + WindowState + " parked=" + parked);
+            LogAlertAudio();
             if (!osToastsReady || !OsToast.TryShow(content))
                 ShowBalloon(content);
         }
@@ -1948,8 +1949,46 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         SyncBrowserMute();
         if (FocusAssistSuppressesPopup())
             return;
+        LogAlertAudio();
         if (!osToastsReady || !OsToast.TryShow(content))
             ShowBalloon(content);
+    }
+
+    private void LogAlertAudio()
+    {
+        bool muted = false;
+        bool playing = false;
+        string controllerVisible = "unknown";
+        try { muted = browser.CoreWebView2?.IsMuted ?? false; }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            muted = false;
+        }
+
+        try { playing = browser.CoreWebView2?.IsDocumentPlayingAudio ?? false; }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            playing = false;
+        }
+
+        try
+        {
+            bool? visible = browser.TryControllerVisible();
+            if (visible is bool value)
+                controllerVisible = value ? "True" : "False";
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            controllerVisible = "unknown";
+        }
+
+        Trace.WriteLine(AlertAudioLog.Line(
+            DateTimeOffset.Now,
+            muted,
+            WindowState.ToString(),
+            parked,
+            controllerVisible,
+            playing));
     }
 
     private bool FocusAssistSuppressesPopup()

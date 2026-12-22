@@ -185,6 +185,18 @@ public class HiddenTrayAlertsTests
     }
 
     [Fact]
+    public void Alert_audio_line_is_iso8601_and_records_controller_state()
+    {
+        DateTimeOffset at = new(2026, 12, 22, 16, 59, 31, TimeSpan.Zero);
+        string line = AlertAudioLog.Line(at, muted: false, "Minimized", parked: false, "True", documentPlayingAudio: false);
+
+        Assert.StartsWith(at.ToString("o"), line, StringComparison.Ordinal);
+        Assert.Contains("alert-audio muted=False win=Minimized parked=False ctrlVisible=True isPlayingAudio=False", line, StringComparison.Ordinal);
+        Assert.DoesNotContain('\n', line);
+        Assert.DoesNotContain('\r', line);
+    }
+
+    [Fact]
     public void One_alert_writes_exactly_one_line()
     {
         string directory = Path.Combine(Path.GetTempPath(), "messenger-alert-log-" + Guid.NewGuid().ToString("n"));
