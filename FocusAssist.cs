@@ -11,7 +11,8 @@ internal enum FocusAssistProfile
 }
 
 // Windows Focus Assist / quiet hours, plus the shell notification state.
-// Query failures never throw. If one API fails, the other is still honored.
+// Query failures never throw. A successful WNF profile is authoritative.
+// Shell busy / fullscreen / quiet time is used only when that query fails.
 internal static class FocusAssist
 {
     public const uint QuietHoursStateData1 = 0xA3BF1C75;
@@ -50,16 +51,29 @@ internal static class FocusAssist
 
     public static bool IsActive(bool wnfOk, FocusAssistProfile profile, bool shellOk, int shellState)
     {
-        if (wnfOk && IsWnfProfileActive(profile)) return true;
-        if (shellOk && IsShellStateSuppressed(shellState)) return true;
-        return false;
+        if (wnfOk) return IsWnfProfileActive(profile);
+        return shellOk && IsShellStateSuppressed(shellState);
     }
 
-    public static bool IsActive()
+    public static bool IsActive() => Query().Active;
+
+    public static FocusAssistSnapshot Query()
     {
         bool wnfOk = TryQueryQuietHours(out FocusAssistProfile profile);
         bool shellOk = TryQueryShellState(out int shellState);
-        return IsActive(wnfOk, profile, shellOk, shellState);
+        return new FocusAssistSnapshot(
+            IsActive(wnfOk, profile, shellOk, shellState),
+            wnfOk,
+            profile,
+            shellOk,
+            shellState);
+    }
+
+    public static string SuppressionLogLine(FocusAssistSnapshot snapshot)
+    {
+        string wnf = snapshot.WnfOk ? snapshot.Profile.ToString() : "unknown";
+        string quns = snapshot.ShellOk ? snapshot.ShellState.ToString() : "unknown";
+        return "focus-assist-suppressed wnf=" + wnf + " quns=" + quns;
     }
 
     internal static bool TryQueryQuietHours(out FocusAssistProfile profile)
@@ -135,6 +149,13 @@ internal static class FocusAssist
     [DllImport("shell32.dll")]
     private static extern int SHQueryUserNotificationState(out int notificationState);
 }
+
+internal readonly record struct FocusAssistSnapshot(
+    bool Active,
+    bool WnfOk,
+    FocusAssistProfile Profile,
+    bool ShellOk,
+    int ShellState);
 
 // Host alerts never add a second system chime. Messenger's page sound is the
 // only notification audio, and Windows toast audio stays silent.

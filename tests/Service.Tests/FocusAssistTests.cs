@@ -63,18 +63,49 @@ public class FocusAssistTests
     }
 
     [Theory]
+    [InlineData(FocusAssist.QunsBusy)]
+    [InlineData(FocusAssist.QunsRunningD3dFullScreen)]
+    [InlineData(FocusAssist.QunsPresentationMode)]
+    [InlineData(FocusAssist.QunsQuietTime)]
+    public void Wnf_off_is_authoritative_even_when_the_shell_reports_busy(int shellState)
+    {
+        Assert.False(FocusAssist.IsActive(true, FocusAssistProfile.Off, true, shellState));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Wnf_priority_or_alarms_suppresses_even_when_the_shell_accepts_notifications(int profile)
+    {
+        Assert.True(FocusAssist.IsActive(
+            true,
+            (FocusAssistProfile)profile,
+            true,
+            FocusAssist.QunsAcceptsNotifications));
+    }
+
+    [Theory]
+    [InlineData(FocusAssist.QunsBusy)]
+    [InlineData(FocusAssist.QunsQuietTime)]
+    public void Shell_fallback_still_suppresses_when_wnf_fails(int shellState)
+    {
+        Assert.True(FocusAssist.IsActive(false, FocusAssistProfile.Unknown, true, shellState));
+    }
+
+    [Theory]
     [InlineData(true, 0, true, FocusAssist.QunsAcceptsNotifications, false)]
     [InlineData(true, 1, true, FocusAssist.QunsAcceptsNotifications, true)]
     [InlineData(true, 2, true, FocusAssist.QunsAcceptsNotifications, true)]
-    [InlineData(true, 0, true, FocusAssist.QunsQuietTime, true)]
-    [InlineData(true, 0, true, FocusAssist.QunsBusy, true)]
+    [InlineData(true, 0, true, FocusAssist.QunsQuietTime, false)]
+    [InlineData(true, 0, true, FocusAssist.QunsBusy, false)]
     [InlineData(false, -1, true, FocusAssist.QunsQuietTime, true)]
+    [InlineData(false, -1, true, FocusAssist.QunsBusy, true)]
     [InlineData(false, -1, true, FocusAssist.QunsAcceptsNotifications, false)]
     [InlineData(true, 1, false, 0, true)]
     [InlineData(true, 0, false, 0, false)]
     [InlineData(false, -1, false, 0, false)]
     [InlineData(false, 1, true, FocusAssist.QunsAcceptsNotifications, false)]
-    public void One_failed_query_still_honors_the_other(
+    public void Wnf_profile_wins_when_the_query_succeeds(
         bool wnfOk,
         int profile,
         bool shellOk,
@@ -82,6 +113,15 @@ public class FocusAssistTests
         bool active)
     {
         Assert.Equal(active, FocusAssist.IsActive(wnfOk, (FocusAssistProfile)profile, shellOk, shellState));
+    }
+
+    [Fact]
+    public void Suppression_log_records_profile_and_shell_state_without_chat_text()
+    {
+        var snapshot = new FocusAssistSnapshot(true, true, FocusAssistProfile.PriorityOnly, true, FocusAssist.QunsBusy);
+        Assert.Equal("focus-assist-suppressed wnf=PriorityOnly quns=2", FocusAssist.SuppressionLogLine(snapshot));
+        var failed = new FocusAssistSnapshot(true, false, FocusAssistProfile.Unknown, true, FocusAssist.QunsQuietTime);
+        Assert.Equal("focus-assist-suppressed wnf=unknown quns=6", FocusAssist.SuppressionLogLine(failed));
     }
 
     [Fact]

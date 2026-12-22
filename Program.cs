@@ -1721,7 +1721,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
                 HiddenTrayAlerts.ThreadKey(content.Url, content.Title),
                 content.ToastGroup == ToastTags.ReactionGroup));
             SyncBrowserMute();
-            if (!NotificationAlertPolicy.ShouldShowPopup(FocusAssist.IsActive()))
+            if (FocusAssistSuppressesPopup())
                 return;
             if (!osToastsReady || !OsToast.TryShow(content))
                 ShowBalloon(content);
@@ -1860,7 +1860,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         // toast. The title heuristic still fills the tray summary above.
         if (!WindowIsForeground) return;
         SyncBrowserMute();
-        if (!NotificationAlertPolicy.ShouldShowPopup(FocusAssist.IsActive()))
+        if (FocusAssistSuppressesPopup())
             return;
         DateTimeOffset now = DateTimeOffset.Now;
         ReactionToast toast = summary.TryReactionToast(now, out ReactionToast parsed)
@@ -1938,10 +1938,18 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         string icon = notice.Toast.ImagePath.Length > 0 ? notice.Toast.ImagePath : AppIcon();
         NotificationToastContent content = notice.Toast with { ImagePath = icon };
         SyncBrowserMute();
-        if (!NotificationAlertPolicy.ShouldShowPopup(FocusAssist.IsActive()))
+        if (FocusAssistSuppressesPopup())
             return;
         if (!osToastsReady || !OsToast.TryShow(content))
             ShowBalloon(content);
+    }
+
+    private bool FocusAssistSuppressesPopup()
+    {
+        FocusAssistSnapshot snapshot = FocusAssist.Query();
+        if (NotificationAlertPolicy.ShouldShowPopup(snapshot.Active)) return false;
+        Trace.WriteLine(FocusAssist.SuppressionLogLine(snapshot));
+        return true;
     }
 
     private static string Clip(string value, int max)
