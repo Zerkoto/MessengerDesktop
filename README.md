@@ -21,7 +21,7 @@ Meta retired its official Messenger desktop app. This project gives you a focuse
 - Reel viewer is kept ready for faster opening
 - Starts maximized, with its own taskbar icon
 - Separate sign-in profile, isolated from your Edge browser
-- Closing the window parks Messenger off-screen in the notification area. Minimizing does the same park and keeps the taskbar button. The window stays visible to Windows, so the chat keeps running. A new message while it is parked or minimized still plays Messenger's own sound and shows a toast within a few seconds
+- Closing the window parks Messenger off-screen in the notification area. The window stays visible to Windows, so the chat keeps running. A new message while it is parked still plays Messenger's own sound and shows a toast within a few seconds
 - Exit quits Messenger and leaves no process running
 - Starting Messenger again while it is already running brings the existing window forward
 - Start with Windows is on the first time you run the app. Windows then starts it minimized, with `--minimized`. The menu check matches the startup entry. If the program moves, that entry is updated to the new path

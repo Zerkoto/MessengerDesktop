@@ -98,7 +98,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     private readonly PhotoTiming photoTiming = PhotoTiming.FromStopwatch();
     private bool shuttingDown;
     private bool parked;
-    private bool parking;
     private bool exitRequested;
     private bool browserStarted;
     private bool initialNavigationStarted;
@@ -157,16 +156,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
     protected override void OnActivated(EventArgs e)
     {
         base.OnActivated(e);
-        if (shuttingDown || IsDisposed) return;
-        // Taskbar minimize keeps the button. Clicking it, or Alt+Tab, restores.
-        // Tray park hides the button, so activation there stays parked.
-        if (parked && ShowInTaskbar && !parking)
-        {
-            BringToForeground();
-            return;
-        }
-
-        if (parked) return;
+        if (parked || shuttingDown || IsDisposed) return;
         // The open chat is being read. Recount from the live rows now; the
         // backup timer is what covers messages that arrive while parked.
         if (browser.CoreWebView2 is not null)
@@ -509,61 +499,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
         StartPosition = FormStartPosition.Manual;
         Location = new Point(plan.X, plan.Y);
         SyncBrowserMute();
-    }
-
-    // Minimize keeps the taskbar button, but the HWND stays normal and
-    // off-screen so Chromium does not suspend notification audio.
-    private void MinimizeToTaskbar()
-    {
-        if (parking || shuttingDown || IsDisposed) return;
-        parking = true;
-        try
-        {
-            if (!parked)
-            {
-                if (WindowState == FormWindowState.Minimized)
-                    WindowState = restoreState == FormWindowState.Minimized ? FormWindowState.Normal : restoreState;
-                restoreState = WindowState == FormWindowState.Maximized
-                    ? FormWindowState.Maximized
-                    : FormWindowState.Normal;
-                if (restoreState == FormWindowState.Normal)
-                    restoreBounds = Bounds;
-            }
-
-            TrayParkingPlan plan = TrayParking.ParkMinimized();
-            parked = true;
-            ShowInTaskbar = plan.ShowInTaskbar;
-            WindowState = FormWindowState.Normal;
-            StartPosition = FormStartPosition.Manual;
-            Location = new Point(plan.X, plan.Y);
-            NativeForeground.YieldToNextWindow(Handle);
-            SyncBrowserMute();
-        }
-        finally
-        {
-            parking = false;
-        }
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        if (!parked && !parking && (WindowState == FormWindowState.Normal || WindowState == FormWindowState.Maximized))
-        {
-            restoreState = WindowState;
-            if (WindowState == FormWindowState.Normal)
-                restoreBounds = Bounds;
-        }
-
-        if (shuttingDown || parking || WindowState != FormWindowState.Minimized) return;
-        try
-        {
-            BeginInvoke(MinimizeToTaskbar);
-        }
-        catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException)
-        {
-            // The form is already closing.
-        }
     }
 
     private bool WindowIsForeground => !parked && Visible && ContainsFocus;
@@ -1476,12 +1411,6 @@ internal sealed class MessengerWindow : Form, IMessageFilter
             return;
         }
 
-        if (TrayParking.IsMinimizeCommand(m.Msg, m.WParam.ToInt64()))
-        {
-            MinimizeToTaskbar();
-            return;
-        }
-
         base.WndProc(ref m);
     }
 
@@ -1801,7 +1730,7 @@ internal sealed class MessengerWindow : Form, IMessageFilter
                 muted = false;
             }
 
-            Trace.WriteLine(DateTimeOffset.Now.ToString("o") + " alert-audio muted=" + muted + " win=" + WindowState + " parked=" + parked);
+            Trace.WriteLine("alert-audio muted=" + muted + " win=" + WindowState + " parked=" + parked);
             if (!osToastsReady || !OsToast.TryShow(content))
                 ShowBalloon(content);
         }
