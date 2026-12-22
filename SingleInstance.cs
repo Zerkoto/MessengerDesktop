@@ -12,11 +12,58 @@ internal static class NativeForeground
         SetForegroundWindow(handle);
     }
 
+    // After a taskbar minimize park, drop this window behind the others and
+    // give the foreground to the next visible top-level window.
+    public static void YieldToNextWindow(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return;
+        SetWindowPos(handle, HwndBottom, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+        IntPtr next = GetWindow(handle, GwHwndNext);
+        while (next != IntPtr.Zero)
+        {
+            if (next != handle
+                && IsWindowVisible(next)
+                && !IsIconic(next)
+                && GetWindow(next, GwOwner) == IntPtr.Zero
+                && (GetWindowLong(next, GwlExStyle) & WsExToolWindow) == 0)
+            {
+                SetForegroundWindow(next);
+                return;
+            }
+
+            next = GetWindow(next, GwHwndNext);
+        }
+    }
+
+    private static readonly IntPtr HwndBottom = new(1);
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoMove = 0x0002;
+    private const uint SwpNoActivate = 0x0010;
+    private const uint GwHwndNext = 2;
+    private const uint GwOwner = 4;
+    private const int GwlExStyle = -20;
+    private const int WsExToolWindow = 0x00000080;
+
     [DllImport("user32.dll")]
     private static extern bool AllowSetForegroundWindow(uint processId);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr window, int index);
 }
 
 // The first process owns the mutex and waits on the event. A later process

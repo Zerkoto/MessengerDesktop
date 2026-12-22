@@ -20,6 +20,19 @@ public class TrayParkingTests
     }
 
     [Fact]
+    public void Minimize_parking_keeps_the_taskbar_button()
+    {
+        TrayParkingPlan plan = TrayParking.ParkMinimized();
+
+        Assert.True(plan.FormVisible);
+        Assert.True(plan.ShowInTaskbar);
+        Assert.False(plan.Minimized);
+        Assert.True(plan.ControllerVisible);
+        Assert.Equal(TrayParking.OffScreenX, plan.X);
+        Assert.Equal(TrayParking.OffScreenY, plan.Y);
+    }
+
+    [Fact]
     public void The_toast_app_id_is_one_stable_name()
     {
         Assert.Equal("MessengerDesktop.Messenger", ToastIdentity.AppUserModelId);

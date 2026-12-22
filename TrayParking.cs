@@ -16,6 +16,9 @@ internal static class TrayParking
     public const int OffScreenX = -32000;
     public const int OffScreenY = -32000;
 
+    public const int WmSysCommand = 0x0112;
+    public const int ScMinimize = 0xF020;
+
     public static TrayParkingPlan Park() => new(
         FormVisible: true,
         ShowInTaskbar: false,
@@ -23,4 +26,17 @@ internal static class TrayParking
         ControllerVisible: true,
         X: OffScreenX,
         Y: OffScreenY);
+
+    // Minimize keeps the taskbar button. The HWND stays normal and off-screen
+    // so WebView2 IsVisible stays true and Chromium does not suspend audio.
+    public static TrayParkingPlan ParkMinimized() => new(
+        FormVisible: true,
+        ShowInTaskbar: true,
+        Minimized: false,
+        ControllerVisible: true,
+        X: OffScreenX,
+        Y: OffScreenY);
+
+    public static bool IsMinimizeCommand(int message, long wParam) =>
+        message == WmSysCommand && (wParam & 0xFFF0) == ScMinimize;
 }
